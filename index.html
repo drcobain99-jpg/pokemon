@@ -165,6 +165,11 @@ body.quake #app{animation:shake .6s}
 .needle{position:absolute;top:-10px;bottom:-10px;width:8px;margin-left:-4px;background:#fff;border:2px solid #111;border-radius:4px;box-shadow:0 0 8px #fff}
 .tstop{width:100%;padding:18px;font-size:22px;background:linear-gradient(#ff5a5a,#d62828);box-shadow:0 5px 0 #8f1515}
 .tbox.def .tstop{background:linear-gradient(#3fb6ff,#1f6fd6);box-shadow:0 5px 0 #11407c}
+.tclock{display:flex;align-items:center;gap:10px;margin:-4px 4px 14px}
+.tsec{font-size:18px;font-weight:900;min-width:92px;text-align:left;font-variant-numeric:tabular-nums}
+.tcbar{flex:1;height:10px;border-radius:6px;background:#0006;overflow:hidden}
+.tcbar i{display:block;height:100%;background:#7ee08a;border-radius:6px}
+.tclock.hurry .tsec{color:#ff5a5a;animation:pulse .5s infinite}.tclock.hurry .tcbar i{background:#ff5a5a}
 .pw{font-size:15px;color:#ffc93c;font-weight:900}
 .dmg small{display:block;font-size:13px;color:#fff;text-shadow:0 1px 2px #000;-webkit-text-stroke:0}
 #exit{position:fixed;left:10px;top:10px;z-index:55;display:flex;align-items:center;gap:6px;padding:10px 14px;font-size:24px;border-radius:16px;background:#d62828;box-shadow:0 4px 0 #8f1515,0 4px 12px #0008;line-height:1}
@@ -407,7 +412,7 @@ const netHTML = () => S && S.online ? `<span class="net ${netState !== 'ok' ? 'b
 const H = { bus: null, S: null, hid: null, last: new Map(), everOpen: false, claiming: false, hb: null, lock: 0, aiT: null, aiKey: '', endT: null };
 const maxPer = n => Math.min(6, Math.floor(DEX.length / Math.max(2, n)));
 function newState(code, online) {
-  return { v: 1, code, online, phase: 'lobby', game: 1, per: 3, speed: 1, players: [], owner: {}, pick: 0, round: 0, overtime: false,
+  return { v: 1, code, online, phase: 'lobby', game: 1, per: 3, speed: 1, tlim: 5, players: [], owner: {}, pick: 0, round: 0, overtime: false,
            active: [], sel: {}, f: [], turn: -1, rk: 0, ev: { seq: 0 }, winner: null, champ: null, rev: 0, ts: Date.now() };
 }
 function mkPlayer(id, dev, name, ai) { return { id, dev, name, ai: !!ai, online: true, team: [], used: [], wins: 0 }; }
@@ -512,7 +517,7 @@ function autoDefend() {
   const s = H.S, pd = s.pend; if (!pd) return;
   const el = Date.now() - pd.ts; let ch = false;
   Object.keys(pd.def).forEach(t => { if (pd.def[t] !== null) return; const p = s.players[s.f[t].p];
-    if (p.ai || (offline(p) && el >= 8000) || el >= 14500) { pd.def[t] = rnd(AI_DEF); ch = true; } });
+    if (p.ai || (offline(p) && el >= 8000) || el >= (s.tlim || 5) * 1000 + 6500) { pd.def[t] = rnd(AI_DEF); ch = true; } });
   H.aiKey = ''; if (ch) checkPend(); else hostAuto();
 }
 function aiAttack() { const mi = aiMove(); if (mi === 4) doAttack(4); else startPend(mi, rnd(AI_ATK)); }
@@ -552,7 +557,7 @@ function hostAuto() { // AI 차례, 연결이 끊긴 사람 차례는 호스트�
   } else if (s.phase === 'battle' && s.pend) {
     const pd = s.pend; key = 'p' + pd.seq + ':' + JSON.stringify(pd.def);
     let due = Infinity;
-    Object.keys(pd.def).forEach(t => { if (pd.def[t] !== null) return; const p = s.players[s.f[t].p]; due = Math.min(due, p.ai ? 1200 + ri(1200) : offline(p) ? 8000 : 14500); });
+    Object.keys(pd.def).forEach(t => { if (pd.def[t] !== null) return; const p = s.players[s.f[t].p]; due = Math.min(due, p.ai ? 1200 + ri(1200) : offline(p) ? 8000 : (s.tlim || 5) * 1000 + 7000); });
     wait = Math.max(0, due - (Date.now() - pd.ts)) + 50; fn = autoDefend;
   } else if (s.phase === 'battle' && s.turn >= 0) {
     const p = s.players[s.f[s.turn].p];
@@ -574,7 +579,8 @@ const hostCmd = {
   remove(id) { const s = H.S; if (s.phase !== 'lobby' || id === 'host') return;
     const p = s.players.find(x => x.id === id); s.players = s.players.filter(x => x.id !== id);
     if (p && p.dev && p.dev !== 'host') hostSendTo(p.dev, { t: 'kicked' }); hostBroadcast(); },
-  setSpeed(n) { const s = H.S; if (s.phase !== 'lobby' || ![1, 2, 3].includes(n)) return; s.speed = n; hostBroadcast(); },
+  setSpeed(n) { const s = H.S; if (s.phase !== 'lobby' || ![.5, 1, 2, 3].includes(n)) return; s.speed = n; hostBroadcast(); },
+  setTlim(n) { const s = H.S; if (s.phase !== 'lobby' || ![3, 5, 7, 10].includes(n)) return; s.tlim = n; hostBroadcast(); },
   setPer(d) { const s = H.S; if (s.phase !== 'lobby') return; s.per = Math.max(1, Math.min(maxPer(s.players.length), s.per + d)); hostBroadcast(); },
   start() { const s = H.S; if (s.phase !== 'lobby' || s.players.length < 2) return;
     s.per = Math.max(1, Math.min(maxPer(s.players.length), s.per));
@@ -769,8 +775,7 @@ function renderHome(err) {
   const fresh = o => o && o.ts && Date.now() - o.ts < 6 * 3600 * 1000;
   const code0 = (Q.get('room') || '').replace(/\D/g, '').slice(0, 4);
   app().innerHTML = `<div class="screen on">
-    <h1>⚡ 우리집 포켓몬 대결 ⚡</h1>
-    <div class="sub">체력 100 · 공격력 0/5/10/15/20 랜덤</div>
+    <h1 style="margin-bottom:16px">⚡ 우리집 포켓몬 대결 ⚡</h1>
     <div class="hero">${['pikachu','squirtle','charmander','bulbasaur'].map((k, i) => `<img src="${IMG[k]}" style="rotate:${[-8,5,-4,8][i]}deg">`).join('')}</div>
     <div class="panel">
       <h2>내 이름</h2>
@@ -833,7 +838,10 @@ function mountLobby() {
     <div class="panel"><h2>1인당 포켓몬 수 ${host ? '' : '<small>호스트가 정해요</small>'}</h2>
       <div class="step">${host ? '<button data-c="-">−</button>' : ''}<b id="per"></b>${host ? '<button data-c="+">+</button>' : ''}</div></div>
     <div class="panel"><h2>타이밍 바 속도 ${host ? '' : '<small>호스트가 정해요</small>'}</h2>
-      <div class="seg" id="spdSeg">${[1, 2, 3].map(n => `<button data-spd="${n}" ${host ? '' : 'disabled'}>${n === 1 ? '보통' : 'x' + n}</button>`).join('')}</div></div>
+      <div class="seg" id="spdSeg">${[.5, 1, 2, 3].map(n => `<button data-spd="${n}" ${host ? '' : 'disabled'}>${n === 1 ? '보통' : 'x' + n}</button>`).join('')}</div></div>
+    <div class="panel"><h2>타이밍 제한 시간 ${host ? '' : '<small>호스트가 정해요</small>'}</h2>
+      <div class="seg" id="tlimSeg">${[3, 5, 7, 10].map(n => `<button data-tl="${n}" ${host ? '' : 'disabled'}>${n}초</button>`).join('')}</div>
+      <p class="hint" style="margin:8px 0 0">시간 안에 안 누르면 그 자리에서 멈춰요</p></div>
     ${host ? '<button class="big" id="go">순서 정하러 가기 ▶</button>' : '<div class="waitmsg">호스트가 시작하기를 기다리는 중…</div>'}
   </div>`;
   if (host) {
@@ -841,6 +849,7 @@ function mountLobby() {
     $('#addA').onclick = () => { hostCmd.addAI($('#addnm').value); $('#addnm').value = ''; };
     $$('[data-c]').forEach(b => b.onclick = () => hostCmd.setPer(b.dataset.c === '+' ? 1 : -1));
     $$('#spdSeg button').forEach(b => b.onclick = () => hostCmd.setSpeed(+b.dataset.spd));
+    $$('#tlimSeg button').forEach(b => b.onclick = () => hostCmd.setTlim(+b.dataset.tl));
     $('#plist').onclick = e => { const r = e.target.closest('[data-rm]'); if (r) hostCmd.remove(r.dataset.rm); };
     $('#go').onclick = () => hostCmd.start();
     if ($('#copy')) $('#copy').onclick = async () => {
@@ -861,6 +870,7 @@ function updLobby() {
   setHTML($('#plist'), h);
   $('#per').textContent = s.per + '마리';
   $$('#spdSeg button').forEach(b => b.classList.toggle('sel', +b.dataset.spd === (s.speed || 1)));
+  $$('#tlimSeg button').forEach(b => b.classList.toggle('sel', +b.dataset.tl === (s.tlim || 5)));
   if (host) {
     const full = s.players.length >= MAX_P;
     $('#addL').disabled = full; $('#addA').disabled = full; $('#addnm').disabled = full;
@@ -1036,7 +1046,7 @@ function renderPend() {
 /* 타이밍 바: 바늘이 좌우로 움직이고, 초록 칸 가운데에 가까울수록 좋은 결과 */
 const TB_C = .78, TB_MS = 1100;
 // 칸 너비(한쪽): 초록(전체 폭의 반쪽), 노랑, 빨강, 흰색, 그다음 회색 칸들
-const TB_BANDS = [.01125, .0315, .045, .045, .045, .045, .045];
+const TB_BANDS = [.0225, .045, .045, .045, .045, .045, .045];
 const TB_EDGE = TB_BANDS.reduce((a, w, i) => (a.push((i ? a[i - 1] : 0) + w), a), []);   // 가운데에서 각 칸 끝까지 거리
 // 칸별 배율: 초록 1.0, 노랑 0.8, 빨강 0.6, 흰색 0.5, 회색은 한 칸마다 0.1씩 (최저 0.1)
 // 공격은 공격력 배율, 방어는 피해 감소 비율(초록 = 완벽 회피)
@@ -1044,15 +1054,23 @@ function timing(mode, title, sub) {
   return new Promise(res => {
     const el = $('#timing');
     const zones = [3, 2, 1, 0].map(i => `<div class="z z${i}" style="left:${(TB_C - TB_EDGE[i]) * 100}%;width:${2 * TB_EDGE[i] * 100}%"></div>`).join('');
-    const speed = (S && S.speed) || 1;
+    const speed = (S && S.speed) || 1, limit = ((S && S.tlim) || 5) * 1000;
     el.innerHTML = `<div class="tbox ${mode}"><div class="ttl">${title}</div><div class="tsub">${esc(sub)}</div>
       <div class="tres" id="tres">&nbsp;</div><div class="tbar">${zones}<div class="needle"></div></div>
+      <div class="tclock"><span class="tsec" id="tsec"></span><div class="tcbar"><i id="tcfill"></i></div></div>
       <button class="tstop">${mode === 'atk' ? '⚔️ 공격!' : '🛡️ 방어!'}</button><div class="tsub">아무 곳이나 눌러도 돼요</div></div>`;
     el.classList.add('on');
     const needle = el.querySelector('.needle'), t0 = performance.now();
     let raf = 0, done = false;
     const pos = () => { const ph = ((performance.now() - t0) * speed / TB_MS) % 2; return ph < 1 ? ph : 2 - ph; };
-    const tick = () => { needle.style.left = pos() * 100 + '%'; raf = requestAnimationFrame(tick); }; tick();
+    const tsec = el.querySelector('#tsec'), tfill = el.querySelector('#tcfill'), tclock = el.querySelector('.tclock');
+    const tick = () => {
+      needle.style.left = pos() * 100 + '%';
+      const left = Math.max(0, limit - (performance.now() - t0));
+      tsec.textContent = `⏱ ${(left / 1000).toFixed(1)}초`; tfill.style.width = left / limit * 100 + '%';
+      tclock.classList.toggle('hurry', left < 2000);
+      raf = requestAnimationFrame(tick);
+    }; tick();
     const stop = () => {
       if (done) return; done = true; cancelAnimationFrame(raf); clearTimeout(auto); el.onpointerdown = null;
       const p = pos(); needle.style.left = p * 100 + '%';
@@ -1065,7 +1083,7 @@ function timing(mode, title, sub) {
       sfx(tier === 0 ? 'sparkle' : tier <= 2 ? 'coin' : 'thud'); if (navigator.vibrate) try { navigator.vibrate(tier === 0 ? [40, 40, 40] : 30); } catch (e) {}
       setTimeout(() => { el.classList.remove('on'); res(tier); }, 1000);
     };
-    const auto = setTimeout(stop, 5000); // 5초 안에 안 누르면 그 자리에서 멈춤
+    const auto = setTimeout(stop, limit); // 제한 시간 안에 안 누르면 그 자리에서 멈춤
     setTimeout(() => { if (!done) el.onpointerdown = e => { e.preventDefault(); stop(); }; }, 150);
   });
 }
